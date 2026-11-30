@@ -2,7 +2,7 @@ name: Telegram 早報
 
 on:
   schedule:
-    - cron: "45 23 * * 0-4"   # 台灣時間 週一～週五 07:45（GitHub 排程可能延遲數十分鐘）
+    - cron: "50 23 * * 0-4"   # 台灣時間 週一～週五 07:50 觸發，GitHub 排程通常延遲幾分鐘，約 8:00 送達
   workflow_dispatch:          # 可在 Actions 頁面手動按「Run workflow」測試
 
 permissions:
