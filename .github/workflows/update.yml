@@ -2,7 +2,9 @@ name: 盤後資料更新
 
 on:
   schedule:
-    - cron: "30 14 * * 1-5"   # 台灣時間 週一～週五 22:30（GitHub 排程可能延遲數十分鐘）
+    # GitHub 的排程常延遲或漏跑，所以一晚安排 4 次（台灣時間 22:17、00:17、02:17、04:17），
+    # 由下方「檢查是否需要更新」決定要不要真的跑：當天已更新完成就跳過，盤中也跳過。
+    - cron: "17 14,16,18,20 * * 1-5"
   workflow_dispatch:          # 可在 Actions 頁面手動按「Run workflow」
 
 permissions:
@@ -15,7 +17,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: status.json
+      - name: 檢查是否需要更新
+        id: check
+        env:
+          TZ: Asia/Taipei
+          EVENT: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt, json, os
+          now = dt.datetime.now()
+          def prev_weekday(d):
+              d -= dt.timedelta(days=1)
+              while d.weekday() >= 5:
+                  d -= dt.timedelta(days=1)
+              return d
+          # 應該要有的最新交易日：晚上 21:30 以後算今天，否則算前一個平日
+          today = now.date()
+          expect = today if (today.weekday() < 5 and now.time() >= dt.time(21, 30)) else prev_weekday(today)
+          run, why = True, ""
+          try:
+              st = json.load(open("status.json", encoding="utf-8"))
+              asof = dt.date.fromisoformat(st["asof"])
+              gen = dt.datetime.strptime(st["generated"], "%Y-%m-%d %H:%M")
+              done_after = dt.datetime.combine(asof, dt.time(21, 0))
+              if asof >= expect and gen >= done_after:
+                  run, why = False, f"{asof} 的資料已在 {gen:%m/%d %H:%M} 更新完成"
+          except Exception as e:
+              print("讀不到 status.json：", e)
+          # 盤中（平日 08:00～14:30）抓到的當天 K 棒不完整，排程觸發時跳過
+          if run and os.environ["EVENT"] == "schedule" and today.weekday() < 5 \
+                  and dt.time(8, 0) <= now.time() < dt.time(14, 30):
+              run, why = False, "現在是盤中，資料不完整，等下一次排程"
+          print(f"現在 {now:%m/%d %H:%M}，應有資料日 {expect}；", "執行更新" if run else "跳過：" + why)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"run={'true' if run else 'false'}\n")
+          PY
+
   update:
+    needs: guard
+    if: needs.guard.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 340
     environment:
